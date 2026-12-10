@@ -9,23 +9,66 @@ import android.os.SystemClock;
 import android.util.Log;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.ScheduledThreadPoolExecutor;
+import java.util.concurrent.TimeUnit;
+import java.io.File;
+import java.util.Map;
 
-/** Main-process startup observation only. Never selects or changes a business hook. */
+/** Main-process diagnostic observations only. Never selects or changes a business hook. */
 final class RuntimeDiagnostics {
-    static final String VERSION = "4.3.0";
+    static final String VERSION = "4.3.1";
     static final String TAG = "ZilinVchat";
     static final String[] FEATURES = {"HIDE_ME","FLOATING_NAV","WXID_PROFILE","ORIGINAL_IMAGE",
             "CHAT_LIST","GALLERY_LIMIT","VOICE_SPEED","VIDEO_SPEED","READ_ALL","BLOCK_TYPING",
             "VOICE_FORWARD","VOICE_DURATION","ANTI_REVOKE","CHAT_EXPORT","PRIORITY_CHAT"};
     private final ConcurrentHashMap<String,String> states = new ConcurrentHashMap<>();
     private final AtomicBoolean started = new AtomicBoolean();
+    private final AtomicBoolean queued = new AtomicBoolean();
+    private final RuntimeProbe probe = new RuntimeProbe();
+    private static volatile RuntimeDiagnostics active;
+    private volatile SharedPreferences diagnosticPrefs;
+    private volatile ScheduledThreadPoolExecutor worker;
+    private volatile long lastWriteElapsed;
+    private boolean loggedStartup;
+    static void attach(RuntimeDiagnostics d) { active=d; }
+    static void event(RuntimeProbe.Event event) {
+        try { RuntimeDiagnostics d=active; if(d!=null){d.probe.record(event);d.schedule();} } catch(Throwable ignored) { }
+    }
+    static void revokeReason(String reason) {
+        try {
+            RuntimeProbe.Event e;
+            switch(reason){
+                case "db_not_captured":e=RuntimeProbe.Event.REVOKE_DB_MISSING;break;
+                case "original_missing":e=RuntimeProbe.Event.REVOKE_ORIGINAL_MISSING;break;
+                case "query_failed":e=RuntimeProbe.Event.REVOKE_QUERY_FAILED;break;
+                case "target_id_unavailable":e=RuntimeProbe.Event.REVOKE_TARGET_ID_MISSING;break;
+                default:e=RuntimeProbe.Event.REVOKE_DIRECTION_UNVERIFIED;
+            }
+            event(e);
+        }catch(Throwable ignored){}
+    }
+    private void schedule() {
+        ScheduledThreadPoolExecutor w=worker;
+        if(w==null || !queued.compareAndSet(false,true)) return;
+        try {
+            long delay=Math.max(0,2000-(SystemClock.elapsedRealtime()-lastWriteElapsed));
+            w.schedule(()->{queued.set(false);lastWriteElapsed=SystemClock.elapsedRealtime();write(context,diagnosticPrefs);},delay,TimeUnit.MILLISECONDS);
+        } catch(Throwable ignored) { queued.set(false); }
+    }
+    // A filesystem marker only, never evidence that a patch is loaded (or absent).
+    private static String hotUpdateMarker(Context ctx) {
+        try {
+            File directory=new File(ctx.getApplicationInfo().dataDir,"tinker");
+            return directory.isDirectory()?"tinker_dir_present":"tinker_dir_not_observed";
+        } catch(Throwable ignored){return "marker_check_error";}
+    }
     private final long startupElapsed = SystemClock.elapsedRealtime();
     volatile String fingerprint = "unavailable", fingerprintError = "none", adapter = "UNKNOWN", route = "BLOCKED";
     volatile String routeState = "not_evaluated", uiHook = "not_observed";
     volatile Context context;
 
     void state(String feature, String state) {
-        for (String f : FEATURES) if (f.equals(feature)) { states.put(f,state); return; }
+        for (String f : FEATURES) if (f.equals(feature)) { states.put(f,state); schedule(); return; }
     }
     // Accept only fixed status tokens, never retain arbitrary log strings or exception messages.
     void observe(String tag, String message) {
@@ -42,11 +85,20 @@ final class RuntimeDiagnostics {
             if (message.startsWith("ADAPTER_HOOK_OK") || message.startsWith("RECYCLER_BIND_HOOK_OK")) state("CHAT_LIST","hook_installed");
             else if (message.contains("HOOK_FAILED")) state("CHAT_LIST","install_error");
         }
+        schedule();
     }
     void publish(Context ctx, SharedPreferences prefs) {
-        if (ctx == null || !started.compareAndSet(false,true)) return;
+        if (ctx == null) return;
+        diagnosticPrefs=prefs;
+        if (!started.compareAndSet(false,true)) {schedule();return;}
         try {
-            new Thread(() -> {
+            worker=new ScheduledThreadPoolExecutor(1,r->{Thread t=new Thread(r,"ZilinDiagnostics");t.setDaemon(true);return t;});
+            worker.setKeepAliveTime(10,TimeUnit.SECONDS);
+            worker.allowCoreThreadTimeOut(true);
+            schedule();
+        } catch (Throwable t) { Log.w(TAG,"DIAG_WORKER_FAILED kind="+t.getClass().getSimpleName()); }
+    }
+    private void write(Context ctx, SharedPreferences prefs) {
                 try {
                     Bundle data = new Bundle();
                     data.putString("module",VERSION);
@@ -78,16 +130,18 @@ final class RuntimeDiagnostics {
                         data.putString("prefs",mirrored?"readable_key_present":"readable_key_absent");
                     } catch (Throwable t) { data.putString("prefs","read_error"); }
                     for (String f:FEATURES) data.putString("feature_"+f,states.getOrDefault(f,"not_observed"));
-                    data.putString("hot_update","not_checked");
+                    data.putString("hot_update",hotUpdateMarker(ctx));
+                    for(Map.Entry<String,String> e:probe.snapshot().entrySet()) data.putString(e.getKey(),e.getValue());
+                    if(!loggedStartup){loggedStartup=true;
                     Log.i(TAG,"DIAG_BUILD module="+VERSION+" versionName="+data.getString("version_name")+" versionCode="+data.getString("version_code")+" fingerprint="+fingerprint+" fingerprintError="+fingerprintError+" adapter="+adapter+" metadataMatch="+data.getString("metadata_match")+" user="+data.getString("user"));
-                    Log.i(TAG,"DIAG_RUNTIME process=com.tencent.mm route="+route+" state="+routeState+" prefs="+data.getString("prefs")+" uiHook="+uiHook+" hotUpdate=not_checked");
+                    Log.i(TAG,"DIAG_RUNTIME process=com.tencent.mm route="+route+" state="+routeState+" prefs="+data.getString("prefs")+" uiHook="+uiHook+" hotUpdate="+data.getString("hot_update"));
                     for (String f:FEATURES) Log.i(TAG,"DIAG_FEATURE id="+f+" state="+data.getString("feature_"+f));
+                    }
+                    Log.i(TAG,"DIAG_FLOW voice="+data.getString("voice_last")+" revoke="+data.getString("revoke_last")+" reason="+data.getString("revoke_reason"));
                     try {
                         Bundle ack = ctx.getContentResolver().call(DiagnosticsBridge.URI,"publish",null,data);
                         Log.i(TAG,"DIAG_BRIDGE status="+(ack!=null&&ack.getBoolean("saved")?"saved":"not_acknowledged"));
                     } catch (Throwable t) { Log.w(TAG,"DIAG_BRIDGE status=failed kind="+t.getClass().getSimpleName()); }
                 } catch (Throwable t) { Log.w(TAG,"DIAG_SNAPSHOT_FAILED kind="+t.getClass().getSimpleName()); }
-            },"ZilinDiagnostics").start();
-        } catch (Throwable t) { Log.w(TAG,"DIAG_WORKER_FAILED kind="+t.getClass().getSimpleName()); }
     }
 }

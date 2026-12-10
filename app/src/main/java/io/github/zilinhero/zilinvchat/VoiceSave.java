@@ -5,7 +5,6 @@ import android.content.ContentValues;
 import android.content.Context;
 import android.content.SharedPreferences;
 import android.net.Uri;
-import android.os.Environment;
 import android.os.Handler;
 import android.os.Looper;
 import android.provider.MediaStore;
@@ -25,7 +24,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 /** User-initiated local export of the exact selected chat voice; no network or sending. */
 final class VoiceSave {
     static final String KEY="save_voice_file", TAG="ZilinVoiceSave";
-    private static final String PATH=Environment.DIRECTORY_DOWNLOADS+"/ZilinVchat/Voice/";
+    private static final String PATH=ExportPaths.VOICE;
     private static final Handler MAIN=new Handler(Looper.getMainLooper());
     private static final AtomicBoolean BUSY=new AtomicBoolean();
     private VoiceSave(){}
@@ -59,7 +58,7 @@ final class VoiceSave {
                     Log.i(TAG,"VOICE_SAVE_SOURCE status=verified source="+(source.playback?"playback":"storage")+" codec="+source.codec);
                     write(ctx,source,started);
                     Log.i(TAG,"VOICE_SAVE_OK codec=wav");
-                    toast(ctx,"已保存至 Download/ZilinVchat/Voice（WAV）");
+                    toast(ctx,"已保存至 "+ExportPaths.VOICE+"（WAV）");
                 }catch(Throwable t){Log.w(TAG,"VOICE_SAVE_FAILED kind="+t.getClass().getSimpleName()+" reason="+(t instanceof IOException && t.getMessage()!=null && t.getMessage().matches("[A-Za-z0-9_-]{1,80}")?t.getMessage():"decode_or_write"));toast(ctx,"保存 WAV 失败，原文件未修改");}
                 finally{BUSY.set(false);}
             },"ZilinVchat-voice-save").start();

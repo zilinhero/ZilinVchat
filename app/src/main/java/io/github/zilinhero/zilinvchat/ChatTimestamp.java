@@ -229,14 +229,14 @@ final class ChatTimestamp {
         int gap,lineHeight,color;
         boolean top;
         AvatarLabel(View r,View a,View b,TextView t){row=new WeakReference<>(r);avatar=new WeakReference<>(a);body=new WeakReference<>(b);nativeLabel=new WeakReference<>(t);paint.setTextAlign(Paint.Align.CENTER);}
-        void update(String value,int tint,boolean above){
+        void update(String value,int tint,boolean above,int gapLevel){
             View r=row.get();if(r==null)return;
             lines=ChatTimestampFormat.avatarLines(value);top=above;
             color=tint;paint.setColor(color);
             paint.setTextSize(9f*r.getResources().getDisplayMetrics().scaledDensity);
             paint.setTextScaleX(1f);
             Paint.FontMetrics fm=paint.getFontMetrics();lineHeight=(int)Math.ceil(fm.descent-fm.ascent);
-            gap=dp(r,2);
+            gap=dp(r,ChatTimestampStyle.gapDp(gapLevel));
             invalidateSelf();
         }
         int space(){return gap+lineHeight*lines.length;}
@@ -380,19 +380,19 @@ final class ChatTimestamp {
             if(ChatBuildMapping.current().domestic && videoType(msg) && cnVideoLayoutMissed++<12)Log.d(TAG,"TIME_VIDEO_SKIP reason=layout label=true body="+(body!=null)+" avatar="+(a!=null));
             return;}
         long millis=(Long)field(msg,"field_createTime");
-        String value=ChatTimestampFormat.format(millis,System.currentTimeMillis(),config.seconds);
+        String value=ChatTimestampFormat.format(millis,System.currentTimeMillis(),config.seconds,config.showDate);
         AvatarState s=states.get(row);
         if(s!=null && (s.overlay.avatar.get()!=a || s.content.get()!=body || s.nativeLabel.get()!=t)){restoreAvatar(row);s=null;}
         boolean fresh=s==null;
         if(fresh){s=new AvatarState(row,body,a,t);states.put(row,s);row.getOverlay().add(s.overlay);row.addOnLayoutChangeListener(LAYOUT);}
         boolean night=(row.getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK)==Configuration.UI_MODE_NIGHT_YES;
         int tint=config.tint(night,t.getCurrentTextColor());
-        boolean changed=fresh || !value.equals(s.value) || s.overlay.color!=tint || s.overlay.top!=config.top;
-        if(changed){s.value=value;s.overlay.update(value,tint,config.top);s.layoutVerified=false;}
+        boolean changed=fresh || !value.equals(s.value) || s.overlay.color!=tint || s.overlay.top!=config.top || s.overlay.gap!=dp(row,ChatTimestampStyle.gapDp(config.gap));
+        if(changed){s.value=value;s.overlay.update(value,tint,config.top,config.gap);s.layoutVerified=false;}
         s.reserve(body,a);
         if(config.legacy)hideNative(row,t);
         s.overlay.setBounds(0,0,row.getWidth(),row.getHeight());
-        if(changed && applied++<35)Log.d(TAG,"TIME_APPLIED type="+field(msg,"field_type")+" direction="+field(msg,"field_isSend")+" mode="+(config.top?"avatar_above":"avatar_below")+" lines="+s.overlay.lines.length);
+        if(changed && applied++<35)Log.d(TAG,"TIME_APPLIED type="+field(msg,"field_type")+" direction="+field(msg,"field_isSend")+" mode="+(config.top?"avatar_above":"avatar_below")+" lines="+s.overlay.lines.length+" gapDp="+ChatTimestampStyle.gapDp(config.gap)+" showDate="+config.showDate);
         if(changed && videoType(msg) && videoApplied++<20)Log.d(TAG,"TIME_VIDEO_APPLIED type="+field(msg,"field_type")+" direction="+field(msg,"field_isSend"));
     }
     static String format(long millis,long now){return ChatTimestampFormat.format(millis,now);}

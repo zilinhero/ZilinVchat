@@ -1,5 +1,7 @@
 package io.github.zilinhero.zilinvchat;
 
+import static io.github.zilinhero.zilinvchat.RuntimeProbe.Event.*;
+
 import android.content.Context;
 import android.content.ContentValues;
 import android.content.pm.ApplicationInfo;
@@ -147,8 +149,10 @@ final class AntiRevokeNativeNotice {
             if(c.getName().equals("com.tencent.wcdb.database.SQLiteDatabase")){
                 if(wcdb.get()!=receiver){
                     wcdb=new WeakReference<>(receiver);
-                    if (DB_READY_LOGGED.compareAndSet(false, true))
+                    if (DB_READY_LOGGED.compareAndSet(false, true)) {
+                        RuntimeDiagnostics.event(REVOKE_DB_READY);
                         Log.i(TAG,"ANTI_REVOKE_NOTICE_DB status=ready");
+                    }
                     else if (Log.isLoggable(TAG, Log.DEBUG))
                         Log.d(TAG,"ANTI_REVOKE_NOTICE_DB status=ready");
                 }
@@ -338,8 +342,9 @@ final class AntiRevokeNativeNotice {
             if(!take(seen,original.serverId)){
                 Log.i(TAG,"ANTI_REVOKE_NOTICE status=skip reason=duplicate");return;
             }
-            if(!insertFor(original,noticeText))release(original.serverId);
+            if(!insertFor(original,noticeText)){RuntimeDiagnostics.event(REVOKE_NOTICE_FAILED);release(original.serverId);}
         }catch(Throwable e){
+            RuntimeDiagnostics.event(REVOKE_NOTICE_FAILED);
             release(original.serverId);
             Log.w(TAG,"ANTI_REVOKE_NOTICE status=skip reason=exception kind="
                 +e.getClass().getSimpleName());
@@ -530,6 +535,7 @@ final class AntiRevokeNativeNotice {
                 return false;
             }
             inserted=true;
+            RuntimeDiagnostics.event(REVOKE_NOTICE_INSERTED);
             Log.i(TAG,"ANTI_REVOKE_NOTICE status=inserted native=true type=10000"
                 +" placement=original_time_plus_1ms originalPreserved=true"
                 +" noticeMode="+(AntiRevokeNoticeText.DEFAULT.equals(content)?"default":"custom"));

@@ -11,6 +11,10 @@ final class ChatTimestampFormat {
         return format(time,now,true);
     }
     static String format(long time,long now,boolean seconds){
+        return format(time,now,seconds,true);
+    }
+    static String format(long time,long now,boolean seconds,boolean showDate){
+        if(!showDate)return new SimpleDateFormat(seconds?"HH:mm:ss":"HH:mm",Locale.ROOT).format(new Date(time));
         Calendar a=Calendar.getInstance(),b=Calendar.getInstance();a.setTimeInMillis(time);b.setTimeInMillis(now);
         boolean year=a.get(Calendar.YEAR)==b.get(Calendar.YEAR);
         String clock=seconds?"HH:mm:ss":"HH:mm";

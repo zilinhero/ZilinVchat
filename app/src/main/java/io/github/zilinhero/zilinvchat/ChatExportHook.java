@@ -7,7 +7,6 @@ import android.content.Context;
 import android.content.ContentResolver;
 import android.content.ContentValues;
 import android.net.Uri;
-import android.os.Environment;
 import android.provider.MediaStore;
 import android.app.ProgressDialog;
 import android.app.DatePickerDialog;
@@ -295,7 +294,7 @@ final class ChatExportHook {
         scopes.addView(all); scopes.addView(text); scopes.check(all.getId()); body.addView(scopes);
         TextView note = new TextView(activity);
         note.setPadding(0,dp(activity,12),0,0);
-        note.setText("保存至 Download/，TXT 为明文文件。导出期间请勿切换账号。"); body.addView(note);
+        note.setText("保存至 "+ExportPaths.CHAT+"，TXT 为明文文件。导出期间请勿切换账号。"); body.addView(note);
         ScrollView scroll = new ScrollView(activity); scroll.addView(body);
         AlertDialog dialog = new AlertDialog.Builder(activity).setTitle("导出聊天记录")
                 .setView(scroll).setNegativeButton("取消",null).setPositiveButton("导出",null).create();
@@ -383,7 +382,7 @@ final class ChatExportHook {
                     try { if (progress.isShowing()) progress.dismiss(); } catch (RuntimeException ignored) { }
                     if (activity.isFinishing() || activity.isDestroyed()) return;
                     String title = !ok ? (job.canceled() ? "已取消导出" : "导出失败") : stats.count == 0 ? "没有符合条件的聊天记录" : "导出成功";
-                    String message = !ok ? (job.canceled() ? "未确认生成完整文件。" : error) : stats.count == 0 ? "未生成文件。" : "共导出 " + stats.count + " 条消息\nDownload/" + stats.file
+                    String message = !ok ? (job.canceled() ? "未确认生成完整文件。" : error) : stats.count == 0 ? "未生成文件。" : "共导出 " + stats.count + " 条消息\n" + ExportPaths.CHAT + stats.file
                             + (stats.missing > 0 ? "\n未识别群成员的消息：" + stats.missing : "");
                     try {
                         new AlertDialog.Builder(activity).setTitle(title).setMessage(message)
@@ -474,7 +473,7 @@ final class ChatExportHook {
         ContentValues values = new ContentValues();
         values.put(MediaStore.Downloads.DISPLAY_NAME, filename);
         values.put(MediaStore.Downloads.MIME_TYPE, "text/plain");
-        values.put(MediaStore.Downloads.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS + "/");
+        values.put(MediaStore.Downloads.RELATIVE_PATH, ExportPaths.CHAT);
         values.put(MediaStore.Downloads.IS_PENDING, 1);
         Uri uri = resolver.insert(MediaStore.Downloads.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY), values);
         if (uri == null) throw new IOException("Could not create pending file");
@@ -522,7 +521,7 @@ final class ChatExportHook {
             if (activity.isFinishing() || activity.isDestroyed() || !Boolean.TRUE.equals(db.getClass().getMethod("isOpen").invoke(db))) throw new IOException("Source closed");
             String actual;
             try (Cursor c=resolver.query(uri,new String[]{MediaStore.Downloads.DISPLAY_NAME,MediaStore.Downloads.RELATIVE_PATH},null,null,null)) {
-                if (c==null || !c.moveToFirst() || c.getString(0)==null || !(Environment.DIRECTORY_DOWNLOADS+"/").equals(c.getString(1))) throw new IOException("Unexpected destination");
+                if (c==null || !c.moveToFirst() || c.getString(0)==null || !ExportPaths.CHAT.equals(c.getString(1))) throw new IOException("Unexpected destination");
                 actual=c.getString(0);
             }
             job.publish(resolver,uri,db); published=true;

@@ -1,5 +1,7 @@
 package io.github.zilinhero.zilinvchat;
 
+import static io.github.zilinhero.zilinvchat.RuntimeProbe.Event.*;
+
 import android.content.res.ColorStateList;
 import android.graphics.Canvas;
 import android.graphics.ColorFilter;
@@ -58,12 +60,12 @@ final class VoiceForwardMenu {
             }
             if (selected == null || selected != VoiceMessageProbe.selectedVoiceMessage()) return true;
             TextView favorite = findLabel(root, "收藏", new int[]{0});
-            if (favorite == null) return false;
+            if (favorite == null) {if(!save && "pre_draw".equals(stage))RuntimeDiagnostics.event(VOICE_MENU_ERROR);return false;}
             ViewGroup nativeItem = clickableAncestor(favorite);
-            if (nativeItem == null || !(nativeItem.getParent() instanceof LinearLayout)) return false;
+            if (nativeItem == null || !(nativeItem.getParent() instanceof LinearLayout)) {if(!save && "pre_draw".equals(stage))RuntimeDiagnostics.event(VOICE_MENU_ERROR);return false;}
             LinearLayout group = (LinearLayout)nativeItem.getParent();
             // Do not add a second action if this particular voice menu already has a native one.
-            if (!save && findLabel(root, "转发", new int[]{0}) != null) return true;
+            if (!save && findLabel(root, "转发", new int[]{0}) != null) {RuntimeDiagnostics.event(VOICE_NATIVE_MENU);return true;}
             ImageView modelIcon = findIcon(nativeItem, new int[]{0});
             Drawable top = favorite.getCompoundDrawables()[1];
             LinearLayout item = new MatchedWidthItem(nativeItem, group);
@@ -150,10 +152,12 @@ final class VoiceForwardMenu {
                     ? new LinearLayout.LayoutParams((LinearLayout.LayoutParams)source)
                     : new LinearLayout.LayoutParams(dp(root,65),ViewGroup.LayoutParams.WRAP_CONTENT);
             group.addView(item,group.indexOfChild(nativeItem)+1,params);
+            if(!save)RuntimeDiagnostics.event(VOICE_MENU_READY);
             Log.i(save?VoiceSave.TAG:TAG,(save?"VOICE_SAVE_MENU_READY stage=":"VOICE_FORWARD_MENU_READY stage=")+stage+" icon="+icon.source
                     +" template="+(modelIcon!=null?"image":top!=null?"compound":"fallback"));
             return true;
         } catch (Throwable t) {
+            if(!save)RuntimeDiagnostics.event(VOICE_MENU_ERROR);
             Log.w(TAG,"VOICE_FORWARD_MENU_INJECTION_FAILED kind="+t.getClass().getSimpleName());
             return false;
         }
@@ -194,13 +198,16 @@ final class VoiceForwardMenu {
         if(item instanceof MatchedWidthItem)((MatchedWidthItem)item).boundMessage=selected;
         item.setOnClickListener(v -> {
             try { popup.dismiss(); } catch (Throwable ignored) { }
+            if(!save)RuntimeDiagnostics.event(VOICE_MENU_CLICK);
             if (selected != VoiceMessageProbe.selectedVoiceMessage()) {
+                if(!save)RuntimeDiagnostics.event(VOICE_SELECTION_LOST);
                 Toast.makeText(root.getContext(),save?"请重新长按语音后保存":"请重新长按语音后转发",Toast.LENGTH_SHORT).show();
                 return;
             }
             if(save){ VoiceSave.save(root.getContext(),selected); return; }
             try { VoiceRelayNativeForward.openSelected(root); }
             catch (Throwable t) {
+                RuntimeDiagnostics.event(VOICE_FLOW_FAILED);
                 Log.w(TAG,"VOICE_FORWARD_MENU_FAILED "+t.getClass().getSimpleName());
                 Toast.makeText(root.getContext(),"转发准备失败，请重新打开菜单",Toast.LENGTH_SHORT).show();
             }

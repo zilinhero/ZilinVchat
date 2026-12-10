@@ -1,5 +1,7 @@
 package io.github.zilinhero.zilinvchat;
 
+import static io.github.zilinhero.zilinvchat.RuntimeProbe.Event.*;
+
 import android.app.Activity;
 import android.app.Instrumentation;
 import android.content.Context;
@@ -88,6 +90,7 @@ public final class ZilinModule extends XposedModule {
             if (diagnostics != null) return;
             diagnostics = new RuntimeDiagnostics();
             final RuntimeDiagnostics d = diagnostics;
+            RuntimeDiagnostics.attach(d);
             // onPackageReady can run before an Application context exists.
             try {
                 Class<?> at = Class.forName("android.app.ActivityThread");
@@ -216,6 +219,7 @@ public final class ZilinModule extends XposedModule {
             ChatTimestampSettings timeSettings=ChatTimestampSettings.read(remotePreferences,false);
             Log.i(ChatTimestamp.TAG,"TIME_CONFIG exact="+timeSettings.exact+" native="+timeSettings.nativeTime
                     +" seconds="+timeSettings.seconds+" top="+timeSettings.top+" level="+timeSettings.level
+                    +" gapDp="+ChatTimestampStyle.gapDp(timeSettings.gap)+" showDate="+timeSettings.showDate
                     +" legacy="+timeSettings.legacy+" adapter="+adapter.name());
             if(!timeSettings.needsHook())return;
             Class<?> rowClass=Class.forName(ChatTimestamp.ROW,false,loader);
@@ -708,6 +712,7 @@ public final class ZilinModule extends XposedModule {
             if(!videoDefaultOn)diagState("VIDEO_SPEED","configured_disabled");
             final boolean nativeVoiceEnabled = voiceForwardEnabled;
             if (voiceForwardEnabled) {
+                RuntimeDiagnostics.event(VOICE_REQUESTED);
                 VoiceRelayNativeForward.init(param.getClassLoader());
                 VoiceRelayNativeForward.configureDurationSpoof(durationSpoofEnabled);
                 installVoiceNativeForwardHooks(param.getClassLoader());
@@ -781,6 +786,7 @@ public final class ZilinModule extends XposedModule {
                         if (antiRevokeEnabled) {
                             AntiRevokeHook.maybeStart(activity, param.getClassLoader(), target -> {
                                 hook(target).intercept(recallChain -> {
+                                    RuntimeDiagnostics.event(REVOKE_CALLBACK);
                                     AntiRevokeNativeNotice.RevokeEvent event;
                                     try {
                                         Object[] args=new Object[target.getParameterCount()];
@@ -791,14 +797,17 @@ public final class ZilinModule extends XposedModule {
                                         event=AntiRevokeNativeNotice.RevokeEvent.unknown("hook_arg_error");
                                     }
                                     if(event.direction==AntiRevokeNativeNotice.Direction.SELF){
-                                        Log.i(TAG,"ANTI_REVOKE_EVENT action=passthrough direction=self");
+                                        RuntimeDiagnostics.event(REVOKE_SELF);
+                Log.i(TAG,"ANTI_REVOKE_EVENT action=passthrough direction=self");
                                         return recallChain.proceed();
                                     }
                                     if(event.direction==AntiRevokeNativeNotice.Direction.UNKNOWN){
                                         // Never accidentally block the user's own recall.
                                         // If a unique original record cannot be checked,
                                         // prefer the unmodified WeChat behavior.
-                                        Log.w(TAG,"ANTI_REVOKE_EVENT action=passthrough direction=unknown reason="+event.reason);
+                                        RuntimeDiagnostics.event(REVOKE_UNKNOWN);
+                                    RuntimeDiagnostics.revokeReason(event.reason);
+                                    Log.w(TAG,"ANTI_REVOKE_EVENT action=passthrough direction=unknown reason="+event.reason);
                                         return recallChain.proceed();
                                     }
                                     AntiRevokeHook.blocked();
@@ -918,6 +927,7 @@ public final class ZilinModule extends XposedModule {
         if (VoiceCompatibility.select(adapter)) try {
             VoiceCompatibility voice=VoiceCompatibility.current();
             boolean wantForward=WeChatCompatibility.allowsVersionedBusiness(adapter,WeChatCompatibility.BusinessFeature.VOICE_FORWARD) && VoiceForwardSettings.enabled(remotePreferences);
+            if(wantForward) RuntimeDiagnostics.event(VOICE_REQUESTED);
             boolean wantFavorite=FavoriteVoiceMapping.forAdapter(adapter)!=null && favoriteProbeInstalled && FavoriteVoiceProbe.enabled(remotePreferences);
             boolean wantSpoof=WeChatCompatibility.allowsVersionedBusiness(adapter,WeChatCompatibility.BusinessFeature.VOICE_DURATION) && VoiceDurationSpoofSettings.enabled(remotePreferences);
             int seconds=wantSpoof?VoiceDurationSpoofSettings.seconds(remotePreferences):0;
@@ -925,6 +935,7 @@ public final class ZilinModule extends XposedModule {
             if ((wantForward||wantFavorite||wantSpoof) && validateVoiceDuration(loader,voice)) {
                 durationReady=installVoiceDurationSpoofHooks(loader,seconds);
             }
+            if(wantForward||wantFavorite) RuntimeDiagnostics.event(durationReady?VOICE_DURATION_READY:VOICE_DURATION_FAILED);
             diagnosticLog(Log.INFO,TAG,"COMPAT_FEATURE id=VOICE_DURATION state="+(durationReady?(wantSpoof?"preflight_ready":"relay_only"):"disabled_or_unavailable"));
             if ((wantForward||wantFavorite) && durationReady && validateVoiceForward(loader,voice)) {
                 VoiceRelayNativeForward.init(loader);
@@ -1077,6 +1088,7 @@ public final class ZilinModule extends XposedModule {
                         AntiRevokeHook.maybeStart(a,loader,target -> {
                             if(!recallMapping.matchesRevoke(target))throw new IllegalStateException("unvalidated revoke target");
                             hook(target).intercept(recallChain -> {
+                                    RuntimeDiagnostics.event(REVOKE_CALLBACK);
                                 AntiRevokeNativeNotice.RevokeEvent event;
                                 try {
                                     Object[] args=new Object[target.getParameterCount()];
@@ -1084,10 +1096,13 @@ public final class ZilinModule extends XposedModule {
                                     event=AntiRevokeNativeNotice.classify(args);
                                 } catch(Throwable e) { event=AntiRevokeNativeNotice.RevokeEvent.unknown("hook_arg_error"); }
                                 if(event.direction==AntiRevokeNativeNotice.Direction.SELF){
-                                    Log.i(TAG,"ANTI_REVOKE_EVENT action=passthrough direction=self");
+                                    RuntimeDiagnostics.event(REVOKE_SELF);
+                Log.i(TAG,"ANTI_REVOKE_EVENT action=passthrough direction=self");
                                     return recallChain.proceed();
                                 }
                                 if(event.direction!=AntiRevokeNativeNotice.Direction.INCOMING){
+                                    RuntimeDiagnostics.event(REVOKE_UNKNOWN);
+                                    RuntimeDiagnostics.revokeReason(event.reason);
                                     Log.w(TAG,"ANTI_REVOKE_EVENT action=passthrough direction=unknown reason="+event.reason);
                                     return recallChain.proceed();
                                 }
@@ -1341,6 +1356,7 @@ public final class ZilinModule extends XposedModule {
         if (VoiceCompatibility.select(adapter)) try {
             VoiceCompatibility voice=VoiceCompatibility.current();
             boolean wantForward=WeChatCompatibility.allowsVersionedBusiness(adapter,WeChatCompatibility.BusinessFeature.VOICE_FORWARD) && VoiceForwardSettings.enabled(remotePreferences);
+            if(wantForward) RuntimeDiagnostics.event(VOICE_REQUESTED);
             boolean wantFavorite=FavoriteVoiceMapping.forAdapter(adapter)!=null && favoriteProbeInstalled && FavoriteVoiceProbe.enabled(remotePreferences);
             boolean wantSpoof=WeChatCompatibility.allowsVersionedBusiness(adapter,WeChatCompatibility.BusinessFeature.VOICE_DURATION) && VoiceDurationSpoofSettings.enabled(remotePreferences);
             int seconds=wantSpoof?VoiceDurationSpoofSettings.seconds(remotePreferences):0;
@@ -1348,6 +1364,7 @@ public final class ZilinModule extends XposedModule {
             if ((wantForward||wantFavorite||wantSpoof) && validateVoiceDuration(loader,voice)) {
                 durationReady=installVoiceDurationSpoofHooks(loader,seconds);
             }
+            if(wantForward||wantFavorite) RuntimeDiagnostics.event(durationReady?VOICE_DURATION_READY:VOICE_DURATION_FAILED);
             diagnosticLog(Log.INFO,TAG,"COMPAT_FEATURE id=VOICE_DURATION state="+(durationReady?(wantSpoof?"preflight_ready":"relay_only"):"disabled_or_unavailable"));
             if ((wantForward||wantFavorite) && durationReady && validateVoiceForward(loader,voice)) {
                 VoiceRelayNativeForward.init(loader);
@@ -1483,6 +1500,7 @@ public final class ZilinModule extends XposedModule {
                         AntiRevokeHook.maybeStart(activity,loader,target -> {
                             if(!recallMapping.matchesRevoke(target))throw new IllegalStateException("unvalidated revoke target");
                             hook(target).intercept(recallChain -> {
+                                    RuntimeDiagnostics.event(REVOKE_CALLBACK);
                                 AntiRevokeNativeNotice.RevokeEvent event;
                                 try {
                                     Object[] args=new Object[target.getParameterCount()];
@@ -1490,10 +1508,13 @@ public final class ZilinModule extends XposedModule {
                                     event=AntiRevokeNativeNotice.classify(args);
                                 } catch(Throwable e) { event=AntiRevokeNativeNotice.RevokeEvent.unknown("hook_arg_error"); }
                                 if(event.direction==AntiRevokeNativeNotice.Direction.SELF){
-                                    Log.i(TAG,"ANTI_REVOKE_EVENT action=passthrough direction=self");
+                                    RuntimeDiagnostics.event(REVOKE_SELF);
+                Log.i(TAG,"ANTI_REVOKE_EVENT action=passthrough direction=self");
                                     return recallChain.proceed();
                                 }
                                 if(event.direction!=AntiRevokeNativeNotice.Direction.INCOMING){
+                                    RuntimeDiagnostics.event(REVOKE_UNKNOWN);
+                                    RuntimeDiagnostics.revokeReason(event.reason);
                                     Log.w(TAG,"ANTI_REVOKE_EVENT action=passthrough direction=unknown reason="+event.reason);
                                     return recallChain.proceed();
                                 }
@@ -2383,8 +2404,9 @@ public final class ZilinModule extends XposedModule {
                throw new IllegalStateException("voice signature mismatch");
             if(!candidateClass(loader,"com.tencent.mm.ui.transmit.SelectConversationUI",Activity.class) ||
                !candidateClass(loader,v.popupRoot(),View.class))throw new IllegalStateException("voice UI missing");
+            RuntimeDiagnostics.event(VOICE_PREFLIGHT_OK);
             Log.i(TAG,"VOICE_FORWARD_PREFLIGHT status=ok versionCode="+v.versionCode);return true;
-        }catch(Throwable t){Log.w(TAG,"VOICE_FORWARD_PREFLIGHT status=failed kind="+t.getClass().getSimpleName());return false;}
+        }catch(Throwable t){RuntimeDiagnostics.event(VOICE_PREFLIGHT_FAILED);Log.w(TAG,"VOICE_FORWARD_PREFLIGHT status=failed kind="+t.getClass().getSimpleName());return false;}
     }
 
     private volatile boolean candidateDurationReady;
@@ -2457,7 +2479,8 @@ public final class ZilinModule extends XposedModule {
                 catch(Throwable t){Log.w(TAG,"VOICE_NATIVE_PICKER status=result_hook_exception");}
                 return ret;
             });
-            Log.i(TAG,"VOICE_NATIVE_PICKER_HOOK status=ok target=Activity.setResult");
+            RuntimeDiagnostics.event(VOICE_PICKER_HOOK);
+                Log.i(TAG,"VOICE_NATIVE_PICKER_HOOK status=ok target=Activity.setResult");
         }catch(Throwable t){Log.w(TAG,"VOICE_NATIVE_PICKER_HOOK status=failed kind="+t.getClass().getSimpleName());}
         // Fallback for an Activity whose subclass delegates result delivery to
         // the standard Android implementation. The request code is unique.
@@ -2471,7 +2494,8 @@ public final class ZilinModule extends XposedModule {
                 catch(Throwable ignored){}
                 return result;
             });
-            Log.i(TAG,"VOICE_NATIVE_PICKER_HOOK status=ok target=Activity.onActivityResult");
+            RuntimeDiagnostics.event(VOICE_PICKER_HOOK);
+                Log.i(TAG,"VOICE_NATIVE_PICKER_HOOK status=ok target=Activity.onActivityResult");
         }catch(Throwable t){Log.w(TAG,"VOICE_NATIVE_PICKER_HOOK status=base_result_unavailable");}
         // The original chat Activity may override onActivityResult. Hook the
         // actual class methods (plus base) so both modern and legacy dispatch work.
@@ -2491,7 +2515,8 @@ public final class ZilinModule extends XposedModule {
                             catch(Throwable t){Log.w(TAG,"VOICE_NATIVE_PICKER status=result_callback_exception");}
                             return result;
                         });
-                        Log.i(TAG,"VOICE_NATIVE_PICKER_HOOK status=ok target="+name+".onActivityResult");
+                        RuntimeDiagnostics.event(VOICE_PICKER_HOOK);
+                Log.i(TAG,"VOICE_NATIVE_PICKER_HOOK status=ok target="+name+".onActivityResult");
                     }catch(Throwable ignored){}
                 }
             }catch(Throwable ignored){}
@@ -2535,12 +2560,14 @@ public final class ZilinModule extends XposedModule {
         boolean state=installVoiceStateHook(loader);
         boolean upload=installVoiceUploadHook(loader);
         if (VoiceCompatibility.current().versionCode!=3183 && !(recording && state && upload)) {
-            Log.w(TAG,"VOICE_FORWARD_GATE status=blocked reason=critical_hook_missing"); return false;
+            RuntimeDiagnostics.event(VOICE_GATE_BLOCKED);
+                Log.w(TAG,"VOICE_FORWARD_GATE status=blocked reason=critical_hook_missing"); return false;
         }
         installVoicePlaybackHooks(loader);
         voiceForwardMenuOn=chatMenu;
         if(chatMenu)installVoiceMenus();
-        Log.i(TAG, "VOICE_FORWARD_HOOKS_INSTALLED");
+        RuntimeDiagnostics.event(VOICE_CORE_INSTALLED);
+                Log.i(TAG, "VOICE_FORWARD_HOOKS_INSTALLED");
         return true;
     }
 
@@ -2555,7 +2582,8 @@ public final class ZilinModule extends XposedModule {
                 return chain.proceed();
             });
             recorderOk=true;
-            Log.i(TAG, "VOICE_RECORD_FILE_HOOK_OK");
+            RuntimeDiagnostics.event(VOICE_RECORD_HOOK);
+                Log.i(TAG, "VOICE_RECORD_FILE_HOOK_OK");
         } catch (Throwable t) {
             Log.w(TAG, "VOICE_RECORD_FILE_HOOK_UNAVAILABLE " + t.getClass().getSimpleName());
         }
@@ -2589,7 +2617,8 @@ public final class ZilinModule extends XposedModule {
             Log.w(TAG, "VOICE_STATE_HOOK_UNAVAILABLE " + t.getClass().getSimpleName());
             return false;
         }
-        Log.i(TAG,"VOICE_STATE_HOOK_OK"); return true;
+        RuntimeDiagnostics.event(VOICE_STATE_HOOK);
+                Log.i(TAG,"VOICE_STATE_HOOK_OK"); return true;
     }
 
     private boolean installVoiceUploadHook(ClassLoader loader) {
@@ -2609,6 +2638,7 @@ public final class ZilinModule extends XposedModule {
                     Log.e(TAG, "VOICE_RELAY_ERROR " + t.getClass().getSimpleName());
                 }
                 if (nativeAttempt) {
+                    RuntimeDiagnostics.event(VOICE_UPLOAD_HIT);
                     VoiceRelayNativeForward.onPayloadResult(forwarded);
                     if (!forwarded) {
                         Log.w(TAG, "VOICE_NATIVE_SEND blocked_before_upload");
@@ -2617,7 +2647,8 @@ public final class ZilinModule extends XposedModule {
                 }
                 return chain.proceed();
             });
-            Log.i(TAG, "VOICE_NATIVE_UPLOAD_HOOK_OK");
+            RuntimeDiagnostics.event(VOICE_UPLOAD_HOOK);
+                Log.i(TAG, "VOICE_NATIVE_UPLOAD_HOOK_OK");
         } catch (Throwable t) {
             Log.w(TAG, "VOICE_NATIVE_UPLOAD_HOOK_UNAVAILABLE " + t.getClass().getSimpleName());
             return false;
@@ -2687,7 +2718,7 @@ public final class ZilinModule extends XposedModule {
                 View view = chain.getThisObject() instanceof View ? (View)chain.getThisObject() : null;
                 if(!voiceSaveOn){
                     long now=SystemClock.uptimeMillis();
-                    if(view!=null && now-lastLongPress>350){lastLongPress=now;try{VoiceMessageProbe.onLongPress(view);}catch(Throwable ignored){}}
+                    if(view!=null && now-lastLongPress>350){lastLongPress=now;try{if(voiceForwardMenuOn)RuntimeDiagnostics.event(VOICE_LONG_PRESS_HIT);VoiceMessageProbe.onLongPress(view);if(voiceForwardMenuOn&&VoiceMessageProbe.selectedVoiceMessage()!=null)RuntimeDiagnostics.event(VOICE_LONG_PRESS_VOICE_FOUND);}catch(Throwable ignored){}}
                     return chain.proceed();
                 }
                 if(Boolean.TRUE.equals(voicePressing.get()))return chain.proceed();
@@ -2696,7 +2727,9 @@ public final class ZilinModule extends XposedModule {
                     if(view!=null){
                         lastLongPress=SystemClock.uptimeMillis();voiceSaveSelection.clear();
                         try{
+                            if(voiceForwardMenuOn)RuntimeDiagnostics.event(VOICE_LONG_PRESS_HIT);
                             VoiceMessageProbe.onLongPress(view);
+                            if(voiceForwardMenuOn&&VoiceMessageProbe.selectedVoiceMessage()!=null)RuntimeDiagnostics.event(VOICE_LONG_PRESS_VOICE_FOUND);
                             if(voiceSaveOn && !SwipeQuote.nativeQuotePending() && VoiceSave.chatTarget(view))
                                 voiceSaveSelection=new java.lang.ref.WeakReference<>(VoiceMessageProbe.selectedVoiceMessage());
                         }catch(Throwable ignored){}
@@ -2704,6 +2737,7 @@ public final class ZilinModule extends XposedModule {
                     return chain.proceed();
                 }finally{voicePressing.remove();}
             });
+        RuntimeDiagnostics.event(VOICE_LONG_PRESS_HOOK);
         } catch (Throwable t) { Log.w(TAG, "VOICE_LONG_PRESS_HOOK_SKIPPED " + t.getClass().getSimpleName()); }
     }
 
@@ -2723,8 +2757,10 @@ public final class ZilinModule extends XposedModule {
                             selected = VoiceMessageProbe.selectedVoiceMessage();
                         if(voiceSaveOn && selected!=null && selected==voiceSaveSelection.get() && !SwipeQuote.nativeQuotePending())saveSelected=selected;
                         View root = popup.getContentView();
-                        if (VoiceForwardMenu.matches(root))
+                        if (VoiceForwardMenu.matches(root)) {
+                            if(voiceForwardMenuOn){RuntimeDiagnostics.event(VOICE_POPUP_MATCH);if(selected!=null)RuntimeDiagnostics.event(VOICE_SELECTION_FOUND);}
                             VoiceForwardMenu.prepare(root,popup,selected,"before_show",voiceForwardMenuOn,saveSelected);
+                        }
                     } catch (Throwable ignored) { }
                     Object result = chain.proceed();
                     try {
@@ -2738,6 +2774,7 @@ public final class ZilinModule extends XposedModule {
                     return result;
                 } finally { voicePopupShowing.remove(); }
             });
+        RuntimeDiagnostics.event(VOICE_POPUP_HOOK);
         } catch (Throwable t) { Log.w(TAG, "VOICE_POPUP_HOOK_SKIPPED " + t.getClass().getSimpleName()); }
     }
 

@@ -1,5 +1,7 @@
 package io.github.zilinhero.zilinvchat;
 
+import static io.github.zilinhero.zilinvchat.RuntimeProbe.Event.*;
+
 import android.app.Activity;
 import android.content.ComponentName;
 import android.content.Context;
@@ -104,10 +106,10 @@ final class VoiceRelayNativeForward {
     static void openSelected(View sourceView) {
         Activity a=activity(sourceView==null?null:sourceView.getContext());
         Object message=VoiceMessageProbe.selectedVoiceMessage();
-        if(a==null || message==null) {if(a!=null)toast(a,"无法识别这条语音");return;}
+        if(a==null || message==null) {RuntimeDiagnostics.event(VOICE_SELECTION_LOST);if(a!=null)toast(a,"无法识别这条语音");return;}
         synchronized (VoiceRelayNativeForward.class) {
             if(resolvingSource || pendingSource!=null || activeRecorder || controllerResolving) {
-                toast(a,"上一条语音转发还未结束");return;
+                RuntimeDiagnostics.event(VOICE_BUSY);toast(a,"上一条语音转发还未结束");return;
             }
             resolvingSource=true;
         }
@@ -131,6 +133,7 @@ final class VoiceRelayNativeForward {
             MAIN.post(()->{
                 synchronized(VoiceRelayNativeForward.class){resolvingSource=false;}
                 if(source==null) {
+                    RuntimeDiagnostics.event(conversionFailed?VOICE_SOURCE_CONVERSION_FAILED:VOICE_SOURCE_MISSING);
                     if(staged!=null)staged.delete();
                     toast(a,conversionFailed?"语音格式转换失败，未发送":"找不到可转发的语音文件；请先播放后重试");
                     return;
@@ -139,9 +142,11 @@ final class VoiceRelayNativeForward {
                     // Fail closed: otherwise the native 1.8-second placeholder
                     // would silently create an incorrect displayed duration.
                     if(staged!=null)staged.delete();
+                    RuntimeDiagnostics.event(VOICE_DURATION_MISSING);
                     toast(a,"无法读取原语音时长，未发送；请导出 VOICE_SOURCE_DURATION 日志");
                     return;
                 }
+                RuntimeDiagnostics.event(VOICE_SOURCE_READY);
                 open(sourceView,source,sourceMs,staged);
             });
         },"ZilinVchat-voice-source-metadata").start();
@@ -149,9 +154,10 @@ final class VoiceRelayNativeForward {
 
     /** Snapshot selected favorite bytes and measure real decoded duration before native picker. */
     static void openFavorite(Activity a,File original,java.util.function.BooleanSupplier selected){
+        RuntimeDiagnostics.event(VOICE_FAVORITE_REQUEST);
         if(a==null||!FavoriteVoiceProbe.DETAIL.equals(a.getClass().getName())||!selected.getAsBoolean())return;
         synchronized(VoiceRelayNativeForward.class){
-            if(resolvingSource||pendingSource!=null||activeRecorder||controllerResolving){toast(a,"上一条语音转发还未结束");return;}
+            if(resolvingSource||pendingSource!=null||activeRecorder||controllerResolving){RuntimeDiagnostics.event(VOICE_BUSY);toast(a,"上一条语音转发还未结束");return;}
             resolvingSource=true;
         }
         final long bytes=original.length(),modified=original.lastModified();
@@ -177,9 +183,10 @@ final class VoiceRelayNativeForward {
             final File send=ok?prepared:null;final int duration=ms;
             MAIN.post(()->{
                 synchronized(VoiceRelayNativeForward.class){resolvingSource=false;}
-                if(send==null){toast(a,"收藏语音转换失败，未发送");return;}
-                if(!selected.getAsBoolean()||a.isFinishing()||a.isDestroyed()){send.delete();Log.i(FavoriteVoiceProbe.TAG,"FAV_FORWARD_SKIP reason=selection_changed");return;}
+                if(send==null){RuntimeDiagnostics.event(VOICE_SOURCE_CONVERSION_FAILED);toast(a,"收藏语音转换失败，未发送");return;}
+                if(!selected.getAsBoolean()||a.isFinishing()||a.isDestroyed()){send.delete();RuntimeDiagnostics.event(VOICE_SELECTION_LOST);Log.i(FavoriteVoiceProbe.TAG,"FAV_FORWARD_SKIP reason=selection_changed");return;}
                 Log.i(FavoriteVoiceProbe.TAG,"FAV_FORWARD_PREPARED durationMs="+duration);
+                RuntimeDiagnostics.event(VOICE_SOURCE_READY);
                 open(a,send,duration,send);
             });
         },"ZilinVchat-favorite-source").start();
@@ -192,7 +199,8 @@ final class VoiceRelayNativeForward {
     private static void open(Activity a, File voice, int durationMs,File staged) {
         if (a == null || voice == null || !voice.isFile() || !voice.canRead()) {
             if(staged!=null)staged.delete();
-            log("VOICE_NATIVE_PICKER status=source_or_activity_unavailable");
+            RuntimeDiagnostics.event(VOICE_SOURCE_MISSING);
+                log("VOICE_NATIVE_PICKER status=source_or_activity_unavailable");
             if (a != null) toast(a, "未找到原始语音，请先播放这条语音再长按转发");
             return;
         }
@@ -223,7 +231,8 @@ final class VoiceRelayNativeForward {
             intent.putExtra("Select_Conv_User", "");
             intent.putExtra("Select_Conv_Forward", false);
             a.startActivityForResult(intent, REQUEST_CODE);
-            log("VOICE_NATIVE_PICKER status=launched ui=WeChat.SelectConversationUI");
+            RuntimeDiagnostics.event(VOICE_PICKER_LAUNCHED);
+                log("VOICE_NATIVE_PICKER status=launched ui=WeChat.SelectConversationUI");
             final int token;
             synchronized (VoiceRelayNativeForward.class) { token = generation; }
             MAIN.postDelayed(() -> {
@@ -276,7 +285,8 @@ final class VoiceRelayNativeForward {
         resultAccepted = true;
         pickedAt = SystemClock.elapsedRealtime();
         lastStatus = "recipient_selected";
-        log("VOICE_NATIVE_PICKER status=selected nativeResult=true recipientValid=true");
+        RuntimeDiagnostics.event(VOICE_PICKER_SELECTED);
+                log("VOICE_NATIVE_PICKER status=selected nativeResult=true recipientValid=true");
         // Wait for WeChat's original chat Activity to resume. The selector
         // itself must finish before its controller can start recording.
     }
@@ -402,7 +412,8 @@ final class VoiceRelayNativeForward {
                 abortController(controller, "native_e_returned_false");
                 return;
             }
-            log("VOICE_NATIVE_SEND status=recorder_started method="+VoiceCompatibility.current().controller+"#e resultType="
+            RuntimeDiagnostics.event(VOICE_RECORDER_STARTED);
+                log("VOICE_NATIVE_SEND status=recorder_started method="+VoiceCompatibility.current().controller+"#e resultType="
                     + (ret == null ? "void" : ret.getClass().getSimpleName()));
             MAIN.postDelayed(() -> finishRecording(token), RECORD_MS);
         } catch (Throwable t) {
@@ -488,6 +499,7 @@ final class VoiceRelayNativeForward {
 
     static synchronized void onPayloadResult(boolean success) {
         if (!activeRecorder) return;
+        RuntimeDiagnostics.event(success?VOICE_PAYLOAD_SUBMITTED:VOICE_PAYLOAD_REJECTED);
         log("VOICE_NATIVE_SEND status="+(success?"payload_substituted":"payload_rejected")
                 +" exactRecipient=true");
         if(success) VoiceRelayDurationBridge.uploadSubmitted();
@@ -495,6 +507,14 @@ final class VoiceRelayNativeForward {
     }
 
     private static synchronized void reset(String why) {
+        switch(why){
+            case "submitted_to_native_upload":case "payload_rejected":break;
+            case "picker_cancelled":RuntimeDiagnostics.event(VOICE_PICKER_CANCELLED);break;
+            case "picker_timeout":case "picker_launch_failed":case "picker_incompatible":case "selection_expired":RuntimeDiagnostics.event(VOICE_PICKER_FAILED);break;
+            case "controller_unavailable_after_retries":RuntimeDiagnostics.event(VOICE_CONTROLLER_FAILED);break;
+            case "upload_not_observed":RuntimeDiagnostics.event(VOICE_UPLOAD_TIMEOUT);break;
+            default:RuntimeDiagnostics.event(VOICE_FLOW_FAILED);
+        }
         pendingSource=null; pendingRecipient=null;pendingDurationMs=0;
         activeController=null;menuController=null;
         if(!"submitted_to_native_upload".equals(why))VoiceRelayDurationBridge.cancel();

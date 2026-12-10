@@ -1,5 +1,7 @@
 package io.github.zilinhero.zilinvchat;
 
+import static io.github.zilinhero.zilinvchat.RuntimeProbe.Event.*;
+
 import android.content.Context;
 import android.content.pm.ApplicationInfo;
 import android.util.Log;
@@ -31,12 +33,14 @@ final class AntiRevokeHook {
             String[] apks=new String[1+extra];
             apks[0]=info.sourceDir;
             if(extra>0)System.arraycopy(splits,0,apks,1,extra);
-            Thread worker=new Thread(()->discover(apks,loader,installer),"ZilinAntiRevokeResolve");
+            RuntimeDiagnostics.event(REVOKE_DISCOVERY_STARTED);
+                Thread worker=new Thread(()->discover(apks,loader,installer),"ZilinAntiRevokeResolve");
             worker.setDaemon(true);
             worker.start();
             Log.i(TAG,"ANTI_REVOKE_DISCOVERY status=started mainProcess=true anchor=doRevokeMsg");
         } catch(Throwable t) {
-            Log.w(TAG,"ANTI_REVOKE_DISCOVERY status=start_failed kind="+t.getClass().getSimpleName());
+            RuntimeDiagnostics.event(REVOKE_HOOK_FAILED);
+                Log.w(TAG,"ANTI_REVOKE_DISCOVERY status=start_failed kind="+t.getClass().getSimpleName());
         }
     }
 
@@ -44,6 +48,7 @@ final class AntiRevokeHook {
         try {
             List<AntiRevokeDexFinder.Target> found=AntiRevokeDexFinder.scanPaths(apks);
             if(found.size()!=1) {
+                RuntimeDiagnostics.event(REVOKE_TARGET_MISSING);
                 Log.w(TAG,"ANTI_REVOKE_DISCOVERY status=unavailable candidates="+found.size()
                         +" reason="+(found.isEmpty()?"anchor_not_found":"ambiguous"));
                 return;
@@ -53,24 +58,30 @@ final class AntiRevokeHook {
             Method method=null;
             for(Method m:owner.getDeclaredMethods()) {
                 if(!m.getName().equals(t.methodName)||!descriptor(m).equals(t.descriptor))continue;
-                if(method!=null){Log.w(TAG,"ANTI_REVOKE_DISCOVERY status=ambiguous_reflection");return;}
+                if(method!=null){RuntimeDiagnostics.event(REVOKE_TARGET_MISSING);
+                Log.w(TAG,"ANTI_REVOKE_DISCOVERY status=ambiguous_reflection");return;}
                 method=m;
             }
-            if(method==null){Log.w(TAG,"ANTI_REVOKE_DISCOVERY status=reflection_missing");return;}
+            if(method==null){RuntimeDiagnostics.event(REVOKE_TARGET_MISSING);
+                Log.w(TAG,"ANTI_REVOKE_DISCOVERY status=reflection_missing");return;}
             int flags=method.getModifiers();
             // The concrete WAuxiliary approach short-circuits with null. Only
             // void methods have an unambiguous valid null-equivalent in Vector.
             if(Modifier.isAbstract(flags)||Modifier.isNative(flags)||method.getReturnType()!=void.class) {
+                RuntimeDiagnostics.event(REVOKE_TARGET_MISSING);
                 Log.w(TAG,"ANTI_REVOKE_DISCOVERY status=unsupported_signature returnType="
                         +method.getReturnType().getSimpleName());
                 return;
             }
-            installer.install(method);
+            RuntimeDiagnostics.event(REVOKE_TARGET_FOUND);
+                installer.install(method);
             ACTIVE.set(true);
-            Log.i(TAG,"ANTI_REVOKE_HOOK status=ok target="+t.className+"#"+t.methodName
+            RuntimeDiagnostics.event(REVOKE_HOOK_INSTALLED);
+                Log.i(TAG,"ANTI_REVOKE_HOOK status=ok target="+t.className+"#"+t.methodName
                     +" desc="+t.descriptor+" methodStatic="+Modifier.isStatic(flags));
         } catch(Throwable t) {
-            Log.w(TAG,"ANTI_REVOKE_HOOK status=failed kind="+t.getClass().getSimpleName());
+            RuntimeDiagnostics.event(REVOKE_HOOK_FAILED);
+                Log.w(TAG,"ANTI_REVOKE_HOOK status=failed kind="+t.getClass().getSimpleName());
         }
     }
 
@@ -93,6 +104,7 @@ final class AntiRevokeHook {
         return "L"+c.getName().replace('.','/')+";";
     }
     static void blocked() {
+        RuntimeDiagnostics.event(REVOKE_BLOCKED);
         if(!ACTIVE.get())return;
         int n=BLOCKED.incrementAndGet();
         if(n<=16 || n%50==0)

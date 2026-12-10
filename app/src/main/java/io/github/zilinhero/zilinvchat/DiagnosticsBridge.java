@@ -10,7 +10,7 @@ import android.os.Binder;
 import android.os.Bundle;
 import android.os.SystemClock;
 
-/** Write-only IPC from the same-space WeChat UID. One bounded startup snapshot, no chat data. */
+/** Write-only IPC from the same-space WeChat UID. One bounded process snapshot, no chat data. */
 public final class DiagnosticsBridge extends ContentProvider {
     static final Uri URI = Uri.parse("content://io.github.zilinhero.zilinvchat.diagnostics");
     static final String STORE = "zilin_runtime_diagnostics_v1";
@@ -28,6 +28,15 @@ public final class DiagnosticsBridge extends ContentProvider {
             SharedPreferences.Editor ed=store.edit().clear();
             for(String key:FIELDS) ed.putString(key,clean(key,extras.getString(key)));
             for(String f:RuntimeDiagnostics.FEATURES) ed.putString("feature_"+f,clean("feature_"+f,extras.getString("feature_"+f)));
+            for(RuntimeProbe.Event e:RuntimeProbe.Event.values()) {
+                String key="event_"+e.name(), value=extras.getString(key);
+                ed.putString(key,value!=null&&value.matches("[0-9]{1,7}")?value:"unavailable");
+            }
+            for(String key:new String[]{"voice_last","revoke_last","revoke_reason"}) {
+                String value=extras.getString(key);boolean valid="not_observed".equals(value);
+                if(value!=null)for(RuntimeProbe.Event e:RuntimeProbe.Event.values())if(e.name().equals(value)){valid=true;break;}
+                ed.putString(key,valid?value:"unavailable");
+            }
             ed.putLong("received_wall",System.currentTimeMillis()).putLong("received_elapsed",SystemClock.elapsedRealtime());
             Bundle result=new Bundle();result.putBoolean("saved",ed.commit());return result;
         }

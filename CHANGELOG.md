@@ -1,3 +1,18 @@
+## 4.3.1 (147)
+
+- Freeze developer-accepted 4.3.1-diag-phase3 (146); only build/diagnostic version identifiers and release documentation changed.
+- Local process diagnostics for voice forwarding and anti-revoke, including stage counts, hook hits, failure reasons and manual TXT export. No new network behavior; existing statistics unchanged. Tinker directory detection is a hint, not proof of loaded patches.
+- Exact timestamp avatar gap 0/2/6dp, optional historical date suppression; public exports under Download/ZilinVchat/{Voice,Chat,Logs}/.
+- Phase 1 Play and Phase 2 CN/OEM reports and logs reviewed; Phase 3 Play log plus developer acceptance and Phase 4 CN/OEM 20/20 developer acceptance. No separate Phase 4 logs or failing-user reports supplied. OEM cancellation not observed in Phase 2 logs; subsequently accepted by developer in normal regression, not claimed as independently logged. Play 3183 historical gates unchanged.
+- Final APK not built or signed here. Existing statistics consent/visible-control and third-party dependency checks remain public-distribution blockers. See PUBLIC_RELEASE_CHECKLIST.md.
+
+## 4.3.1-diag-phase3 (146)
+
+- Based on 4.3.1-diag-phase1 (145), with normal voice-forward and anti-revoke diagnostic flows observed on Play 3202, CN 3220 and OEM 3220. OEM picker cancellation was not observed in supplied Phase 2 logs.
+- Exact timestamp avatar gap: near 0dp, medium 2dp (existing default), far 6dp. Optional clock-only historical labels, preserving minute/second precision and default date behavior. Existing native timestamp switch and hook gates unchanged.
+- Centralize public exports under Download/ZilinVchat/{Voice,Chat,Logs}/; existing WAV directory unchanged. No migration of old exports, no relocation of private caches or WeChat-native downloads. Logs refers to compatibility TXT reports; no new system log collection.
+- Java 17 parsing of 138 application source files and 43 tool files, timestamp formatting/settings (288 combinations) and path constant JVM tests passed. Android compilation and device layout/export tests pending. No statistics or diagnostic behavior changes beyond report version and destination.
+
 ## 4.3.0 (144)
 
 - Final source based on developer-accepted RC2 (143), with all six statistics smoke checks accepted on 2026-12-09. Only version identifiers and release documentation changed; no runtime feature, compatibility gate, statistics policy, permission or dependency changes.

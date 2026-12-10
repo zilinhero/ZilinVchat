@@ -258,7 +258,7 @@ public final class MainActivity extends Activity {
         toggle(image,"突破九图限制","实际发送上限以微信处理能力为准。",GalleryLimitSettings.KEY,GalleryLimitSettings.enabled(prefs));
         LinearLayout voice=section("语音消息");
         toggle(voice,"启用语音转发","长按语音 → 转发 → 选择好友。",VoiceForwardSettings.KEY,VoiceForwardSettings.enabled(prefs));
-        toggle(voice,"保存语音文件","长按语音 → 保存，WAV 音频保存至 Download/ZilinVchat/Voice；重启微信后生效。",VoiceSave.KEY,VoiceSave.enabled(prefs));
+        toggle(voice,"保存语音文件","长按语音 → 保存，WAV 音频保存至 "+ExportPaths.VOICE+"；重启微信后生效。",VoiceSave.KEY,VoiceSave.enabled(prefs));
         toggle(voice,"收藏语音转发","收藏语音详情页先播放一次，再长按转发；重启微信后生效。",FavoriteVoiceProbe.KEY,FavoriteVoiceProbe.enabled(prefs));
         Switch duration=toggle(voice,"伪装语音时长","仅改变新发送语音的显示时长，不改变实际音频。",VoiceDurationSpoofSettings.KEY_ENABLED,VoiceDurationSpoofSettings.enabled(prefs));
         LinearLayout durationTune=tuning(voice);
@@ -287,6 +287,10 @@ public final class MainActivity extends Activity {
                 choice->prefs.edit().putBoolean(ChatTimestampSettings.SECONDS,choice==1).apply());
         timeChoice(options,"精确时间位置",new String[]{"头像上方","头像下方"},config.top?0:1,
                 choice->prefs.edit().putBoolean(ChatTimestampSettings.TOP,choice==0).apply());
+        timeChoice(options,"精确时间与头像间距",new String[]{"近","中","远"},config.gap,
+                choice->prefs.edit().putInt(ChatTimestampSettings.GAP,choice).apply());
+        timeChoice(options,"历史消息日期",new String[]{"仅显示时间","显示日期与时间"},config.showDate?1:0,
+                choice->prefs.edit().putBoolean(ChatTimestampSettings.DATE,choice==1).apply());
         timeChoice(options,"精确时间显眼程度",new String[]{"低","中","高"},config.level,
                 choice->prefs.edit().putInt(ChatTimestampSettings.LEVEL,choice).apply());
         dependent(exact,options,ChatTimestamp.KEY);
@@ -345,11 +349,11 @@ public final class MainActivity extends Activity {
         Toast.makeText(this,synced?"已保存，重启微信后生效":"已保存在本机，等待框架同步",Toast.LENGTH_SHORT).show();
         showPage(3);
     }
-    private void exportSettings(){toggle(section("导出设置"),"启用聊天记录导出","好友及群聊信息页导出 TXT，可筛选时间及消息范围，保存至 Download。",ChatExportHook.KEY,ChatExportHook.enabled(prefs));}
+    private void exportSettings(){toggle(section("导出设置"),"启用聊天记录导出","好友及群聊信息页导出 TXT，可筛选时间及消息范围，保存至 "+ExportPaths.CHAT+"。",ChatExportHook.KEY,ChatExportHook.enabled(prefs));}
     private void external(String uri){try{startActivity(new Intent(Intent.ACTION_VIEW,Uri.parse(uri)));}catch(Exception e){Toast.makeText(this,"无法打开链接",Toast.LENGTH_SHORT).show();}}
     private void about(){
         LinearLayout info=section("应用信息");labels(row(info),"当前版本",RuntimeDiagnostics.VERSION);
-        action(info,"兼容性诊断","查看本空间微信构建及最近运行报告",this::compatibilityDialog);
+        action(info,"兼容性诊断","查看本空间构建、语音转发和防撤回诊断",this::compatibilityDialog);
         labels(row(info),"适配版本","Play 8.0.79 / 8.0.80；国内 / 官网 / OEM 8.0.80（指定构建）");
         action(info,"开源协议","MIT / 第三方 Apache-2.0",()->external("https://github.com/zilinhero/ZilinVchat/blob/main/LICENSE"));
         action(info,"GitHub","项目主页",()->external("https://github.com/zilinhero/ZilinVchat"));
