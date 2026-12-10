@@ -21,6 +21,10 @@ final class AntiRevokeHook {
     private AntiRevokeHook() {}
 
     static void maybeStart(Context context, ClassLoader loader, Installer installer) {
+        maybeStart(context,loader,false,installer);
+    }
+
+    static void maybeStart(Context context, ClassLoader loader, boolean loaderProbe, Installer installer) {
         if(context==null||loader==null||installer==null)return;
         try {
             if(!"com.tencent.mm".equals(context.getPackageName()))return;
@@ -34,7 +38,7 @@ final class AntiRevokeHook {
             apks[0]=info.sourceDir;
             if(extra>0)System.arraycopy(splits,0,apks,1,extra);
             RuntimeDiagnostics.event(REVOKE_DISCOVERY_STARTED);
-                Thread worker=new Thread(()->discover(apks,loader,installer),"ZilinAntiRevokeResolve");
+                Thread worker=new Thread(()->discover(apks,loader,installer,loaderProbe?context:null),"ZilinAntiRevokeResolve");
             worker.setDaemon(true);
             worker.start();
             Log.i(TAG,"ANTI_REVOKE_DISCOVERY status=started mainProcess=true anchor=doRevokeMsg");
@@ -44,7 +48,7 @@ final class AntiRevokeHook {
         }
     }
 
-    private static void discover(String[] apks,ClassLoader loader,Installer installer) {
+    private static void discover(String[] apks,ClassLoader loader,Installer installer,Context probeContext) {
         try {
             List<AntiRevokeDexFinder.Target> found=AntiRevokeDexFinder.scanPaths(apks);
             if(found.size()!=1) {
@@ -79,6 +83,7 @@ final class AntiRevokeHook {
             RuntimeDiagnostics.event(REVOKE_HOOK_INSTALLED);
                 Log.i(TAG,"ANTI_REVOKE_HOOK status=ok target="+t.className+"#"+t.methodName
                     +" desc="+t.descriptor+" methodStatic="+Modifier.isStatic(flags));
+            if(probeContext!=null) AntiRevokeLoaderProbe.inspect(probeContext,loader,method);
         } catch(Throwable t) {
             RuntimeDiagnostics.event(REVOKE_HOOK_FAILED);
                 Log.w(TAG,"ANTI_REVOKE_HOOK status=failed kind="+t.getClass().getSimpleName());

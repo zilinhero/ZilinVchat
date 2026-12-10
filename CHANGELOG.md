@@ -1,3 +1,16 @@
+## 4.3.2 (151)
+
+- Freeze developer-accepted runtime-phase8 (150). CN/OEM select the actual application Context ClassLoader before or after onCreate; one-attempt guard, exact fingerprint gates, feature mappings and Play installation path unchanged. On OEM the switched DelegateLastClassLoader restored incoming revoke and chat/favorite voice forwarding; CN Pixel 8 verified the unchanged-loader branch. External affected CN users have not yet retested.
+- Phase 9 Play and OEM developer acceptance. Logs show incoming revoke blocks and local voice payload submissions on both; OEM also shows favorite forwarding and five matching classes. The supplied Phase 9 Play log does not show favorite forwarding, self revoke or reboot; no independent evidence claimed for those checks. Phase 8 CN log shows incoming revoke and chat/favorite payload submissions, not self revoke or reboot.
+- Replace the existing donate_wechat.jpg resource with the supplied full poster (JPEG conversion only), retain both existing ImageView references and layout. Actual WeChat scanning and final signed APK smoke test pending.
+- Known official-account read-all bug deferred by developer. No changes to hooks, settings, permissions, statistics or dependencies after Phase 8. Public distribution checks remain open; see PUBLIC_RELEASE_CHECKLIST.md.
+
+## 4.3.2-runtime-phase8 (150)
+
+- Based on Phase 6 (149), accepted by the developer in Phase 7 normal-mode and reboot checks. PID 1258 log shows two local voice substitutions, incoming revoke blocked, self revoke passed, five runtime classes matched; subsequent PID 8744 report shows one local voice substitution and one incoming revoke blocked. Restored speed mode is developer-confirmed, not independently documented by a new Dexopt dump.
+- Extend the same single-install runtime Context loader selection to exact CN 3220 main process. Preserve OEM behavior and logs, Play and unknown-build gates, mappings, preferences and feature logic. Enable the existing class identity probe for CN as well (same verified five class names).
+- CN acceptance and three-build regression pending. No new statistics, permissions, or network behavior.
+
 ## 4.3.1 (147)
 
 - Freeze developer-accepted 4.3.1-diag-phase3 (146); only build/diagnostic version identifiers and release documentation changed.

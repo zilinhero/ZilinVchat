@@ -16,7 +16,7 @@ import java.util.Map;
 
 /** Main-process diagnostic observations only. Never selects or changes a business hook. */
 final class RuntimeDiagnostics {
-    static final String VERSION = "4.3.1";
+    static final String VERSION = "4.3.2";
     static final String TAG = "ZilinVchat";
     static final String[] FEATURES = {"HIDE_ME","FLOATING_NAV","WXID_PROFILE","ORIGINAL_IMAGE",
             "CHAT_LIST","GALLERY_LIMIT","VOICE_SPEED","VIDEO_SPEED","READ_ALL","BLOCK_TYPING",

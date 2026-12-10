@@ -533,6 +533,99 @@ public final class ZilinModule extends XposedModule {
         }
     }
 
+    // Keep the accepted main-process installation order identical for every build.
+    private void installAcceptedMainHooks(WeChatCompatibility.Adapter adapter, ClassLoader loader) {
+        ChatBuildMapping.select(adapter);
+        installCompactDeviceLogin(adapter);
+        installChatTimestamp(adapter, loader);
+        installAvatarDoubleTap(adapter, loader);
+        installRoundedAvatar(adapter, loader);
+        installSwipeQuote(adapter, loader);
+        installAutoOriginalImage(adapter, loader);
+        installVoiceSave(adapter, loader);
+        installFavoriteVoiceProbe(adapter, loader);
+    }
+
+    private static boolean usesRuntimeBinding(WeChatCompatibility.Adapter adapter) {
+        return adapter==WeChatCompatibility.Adapter.CN_8080 || adapter==WeChatCompatibility.Adapter.OEM_8080;
+    }
+
+    private static String runtimeBindTag(WeChatCompatibility.Adapter adapter) {
+        return adapter==WeChatCompatibility.Adapter.OEM_8080 ? "OEM_RUNTIME_BIND" : "CN_RUNTIME_BIND";
+    }
+
+    private boolean runtimeBindingArmed;
+    private ClassLoader boundRuntimeLoader;
+    private boolean runtimeLoaderMismatchLogged;
+
+    /** CN/OEM exact 3220 only: select the actual host Context loader after attach, never a newly constructed loader.
+     * If it still equals the early loader, wait until Application.onCreate returns before binding.
+     * Activity creation is a fallback, not a second install. Keep all shared feature state in one loader.
+     */
+    private synchronized void armCnOemRuntimeBinding(ClassLoader early, WeChatCompatibility.Adapter adapter) {
+        if (runtimeBindingArmed || !usesRuntimeBinding(adapter)) return;
+        runtimeBindingArmed=true;
+        int hooks=0;
+        try {
+            Method appCreate=Instrumentation.class.getDeclaredMethod("callApplicationOnCreate",android.app.Application.class);
+            hook(appCreate).intercept(chain -> {
+                Object app=chain.getArg(0);
+                if(app instanceof Context) bindCnOemRuntime((Context)app,early,adapter,"before_application_onCreate",true);
+                Object result=chain.proceed();
+                if(app instanceof Context) bindCnOemRuntime((Context)app,early,adapter,"after_application_onCreate",false);
+                return result;
+            });
+            hooks++;
+        } catch(Throwable e) { Log.w(TAG,runtimeBindTag(adapter)+" status=app_hook_failed kind="+e.getClass().getSimpleName()); }
+        try {
+            Method create=Instrumentation.class.getDeclaredMethod("callActivityOnCreate",Activity.class,Bundle.class);
+            hook(create).intercept(chain -> {
+                Object activity=chain.getArg(0);
+                if(activity instanceof Activity) bindCnOemRuntime((Activity)activity,early,adapter,"before_activity_onCreate",false);
+                return chain.proceed();
+            });
+            hooks++;
+        } catch(Throwable e) { Log.w(TAG,runtimeBindTag(adapter)+" status=activity_hook_failed kind="+e.getClass().getSimpleName()); }
+        Log.i(TAG,runtimeBindTag(adapter)+" status="+(hooks>0?"armed":"unavailable")+" hooks="+hooks+" early="+loaderIdentity(early));
+    }
+
+    private synchronized void bindCnOemRuntime(Context host,ClassLoader early,WeChatCompatibility.Adapter adapter,String stage,boolean waitIfEarly) {
+        try {
+            if(!usesRuntimeBinding(adapter) || !WECHAT.equals(android.app.Application.getProcessName())
+                    || !WECHAT.equals(host.getPackageName())) return;
+            ClassLoader runtime=host.getClassLoader();
+            if(runtime==null) return;
+            if(boundRuntimeLoader!=null) {
+                if(runtime!=boundRuntimeLoader && !runtimeLoaderMismatchLogged) {
+                    runtimeLoaderMismatchLogged=true;
+                    Log.w(TAG,runtimeBindTag(adapter)+" status=late_loader_change stage="+stage+" bound="+loaderIdentity(boundRuntimeLoader)+" observed="+loaderIdentity(runtime));
+                }
+                return;
+            }
+            if(waitIfEarly && runtime==early) {
+                Log.i(TAG,runtimeBindTag(adapter)+" status=deferred stage="+stage+" reason=early_loader_still_visible");
+                return;
+            }
+            // Preserve the existing exact-build mapping and all feature preflights.
+            // A valid Activity type is a narrow sanity check, not proof of every mapping.
+            if(!candidateClass(runtime,"com.tencent.mm.ui.LauncherUI",Activity.class)) {
+                Log.w(TAG,runtimeBindTag(adapter)+" status=deferred stage="+stage+" reason=launcher_unresolved");
+                return;
+            }
+            boundRuntimeLoader=runtime; // one attempt: no duplicate global/framework hooks on partial failure
+            Log.i(TAG,runtimeBindTag(adapter)+" status=selected stage="+stage+" sameEarly="+(runtime==early)+" early="+loaderIdentity(early)+" bound="+loaderIdentity(runtime));
+            installAcceptedMainHooks(adapter,runtime);
+            installCnVersionedHooks(runtime,adapter);
+            Log.i(TAG,runtimeBindTag(adapter)+" status="+(cnVersionedInstalled?"complete":"partial")+" stage="+stage+" bound="+loaderIdentity(runtime));
+        } catch(Throwable e) {
+            Log.w(TAG,runtimeBindTag(adapter)+" status=failed stage="+stage+" kind="+e.getClass().getSimpleName());
+        }
+    }
+
+    private static String loaderIdentity(ClassLoader loader) {
+        return loader==null?"none":loader.getClass().getName()+"@"+Integer.toHexString(System.identityHashCode(loader));
+    }
+
     @Override public void onPackageReady(PackageReadyParam param) {
         try {
             if (!WECHAT.equals(param.getPackageName())) return;
@@ -554,31 +647,19 @@ public final class ZilinModule extends XposedModule {
                     + " process=" + android.app.Application.getProcessName());
             WeChatCompatibility.Route route = WeChatCompatibility.routeFor(compatAdapter);
             if(diagnostics!=null){diagnostics.fingerprint=fingerprint;diagnostics.adapter=compatAdapter.name();diagnostics.route=route.name();diagnostics.routeState=route==WeChatCompatibility.Route.BLOCKED?"unvalidated_build":"allowed";}
+            // CN/OEM runtime may replace the initial PathClassLoader in Application.attach.
+            // Resolve host classes and install hooks only against the actual Context loader.
+            if (route == WeChatCompatibility.Route.OEM_3220_VERSIONED
+                    || route == WeChatCompatibility.Route.CN_3220_VERSIONED) {
+                if (WECHAT.equals(android.app.Application.getProcessName())) {
+                    Log.i(TAG, "COMPAT_HOOK_GATE status=allowed route="+route.name()+" adapter="+compatAdapter.name()+" process=main");
+                    armCnOemRuntimeBinding(param.getClassLoader(), compatAdapter);
+                } else Log.i(TAG, "COMPAT_HOOK_GATE status=blocked route="+route.name()+" reason=non_main_process");
+                return;
+            }
             if (route != WeChatCompatibility.Route.BLOCKED
                     && WECHAT.equals(android.app.Application.getProcessName())) {
-                ChatBuildMapping.select(compatAdapter);
-                installCompactDeviceLogin(compatAdapter);
-                installChatTimestamp(compatAdapter, param.getClassLoader());
-                installAvatarDoubleTap(compatAdapter, param.getClassLoader());
-                installRoundedAvatar(compatAdapter, param.getClassLoader());
-                installSwipeQuote(compatAdapter, param.getClassLoader());
-                installAutoOriginalImage(compatAdapter, param.getClassLoader());
-                installVoiceSave(compatAdapter, param.getClassLoader());
-                installFavoriteVoiceProbe(compatAdapter, param.getClassLoader());
-            }
-            if (route == WeChatCompatibility.Route.OEM_3220_VERSIONED) {
-                if (WECHAT.equals(android.app.Application.getProcessName())) {
-                    Log.i(TAG, "COMPAT_HOOK_GATE status=allowed route=OEM_3220_VERSIONED adapter=OEM_8080 process=main");
-                    installCnVersionedHooks(param.getClassLoader(), compatAdapter);
-                } else Log.i(TAG, "COMPAT_HOOK_GATE status=blocked route=OEM_3220_VERSIONED reason=non_main_process");
-                return;
-            }
-            if (route == WeChatCompatibility.Route.CN_3220_VERSIONED) {
-                if (WECHAT.equals(android.app.Application.getProcessName())) {
-                    Log.i(TAG, "COMPAT_HOOK_GATE status=allowed route=CN_3220_VERSIONED adapter=CN_8080 process=main");
-                    installCnVersionedHooks(param.getClassLoader(), compatAdapter);
-                } else Log.i(TAG, "COMPAT_HOOK_GATE status=blocked route=CN_3220_VERSIONED reason=non_main_process");
-                return;
+                installAcceptedMainHooks(compatAdapter, param.getClassLoader());
             }
             if (route == WeChatCompatibility.Route.BLOCKED) {
                 Log.i(TAG, "COMPAT_HOOK_GATE status=blocked reason=unvalidated_build");
@@ -1085,7 +1166,7 @@ public final class ZilinModule extends XposedModule {
                         });
                     } catch(Throwable t) { Log.w(TAG,"ANTI_REVOKE_NOTICE_NATIVE status=start_failed kind="+t.getClass().getSimpleName()); }
                     if (recallOn) try {
-                        AntiRevokeHook.maybeStart(a,loader,target -> {
+                        AntiRevokeHook.maybeStart(a,loader,usesRuntimeBinding(adapter),target -> {
                             if(!recallMapping.matchesRevoke(target))throw new IllegalStateException("unvalidated revoke target");
                             hook(target).intercept(recallChain -> {
                                     RuntimeDiagnostics.event(REVOKE_CALLBACK);
